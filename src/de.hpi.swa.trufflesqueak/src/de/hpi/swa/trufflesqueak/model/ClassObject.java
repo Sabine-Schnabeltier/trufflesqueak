@@ -6,6 +6,8 @@
  */
 package de.hpi.swa.trufflesqueak.model;
 
+import java.util.ArrayList;
+
 import org.graalvm.collections.UnmodifiableEconomicMap;
 
 import com.oracle.truffle.api.Assumption;
@@ -38,19 +40,19 @@ import de.hpi.swa.trufflesqueak.util.ObjectGraphUtils.ObjectTracer;
  */
 @SuppressWarnings("static-method")
 public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
-    public enum FallbackConvention {
-        CANNOT_INTERPRET, // Use #cannotInterpret: and build nested Message objects
-        STANDARD_DNU,     // Use #doesNotUnderstand: and build a Message object
-        SHORTCUT_DNU      // Use #dnu...: and pass arguments and selector directly (no Message
-                          // object)
-    }
 
     public record DispatchFailureResult(
                     CompiledCodeObject fallbackMethod,
-                    int fallbackDepth,
-                    FallbackConvention convention,
-                    NativeObject fallbackSelector,
+                    ClassObject[] lookupClasses,
                     int arity) {
+        public DispatchFailureResult {
+            assert fallbackMethod.getNumArgs() == (lookupClasses == null ? arity + 1 : 1) :
+                    "Fallback method with unexpected number of arguments, got " + fallbackMethod.getNumArgs();
+        }
+
+        public boolean isShortcut() {
+            return lookupClasses == null;
+        }
     }
 
     @CompilationFinal private CyclicAssumption classHierarchyAndMethodDictStable;
@@ -520,16 +522,17 @@ public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
 
         // --- DNU Path (No nil method dictionaries) ---
         if (current == null) {
-            assert originalSelector != image.doesNotUnderstand : "Fatal dispatch error: Recursive doesNotUnderstand:";
+            if (originalSelector == image.doesNotUnderstand) {
+                throw SqueakException.create("Fatal dispatch error: Recursive #doesNotUnderstand: in", this);
+            }
 
-            // Attempt the Shortcut DNU first
             if (image.hasDNUShortcut(arity)) {
                 final NativeObject shortcutSelector = image.getDNUShortcutSelector(arity);
                 if (shortcutSelector != null) {
                     final CompiledCodeObject shortcutMethod = lookupMethodInMethodDictSlow(shortcutSelector);
                     if (shortcutMethod != null) {
                         if (shortcutMethod.getNumArgs() == arity + 1) {
-                            return new DispatchFailureResult(shortcutMethod, 1, FallbackConvention.SHORTCUT_DNU, shortcutSelector, arity);
+                            return new DispatchFailureResult(shortcutMethod, null, arity);
                         } else {
                             LogUtils.DEBUG.warning(() -> "Ignoring misconfigured DNU shortcut " + shortcutSelector.asStringUnsafe() +
                                             ": expected " + (arity + 1) + " arguments, but got " + shortcutMethod.getNumArgs());
@@ -541,31 +544,45 @@ public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
             // Fall back to standard #doesNotUnderstand:
             final CompiledCodeObject dnuMethod = lookupMethodInMethodDictSlow(image.doesNotUnderstand);
             if (dnuMethod != null) {
-                return new DispatchFailureResult(dnuMethod, 1, FallbackConvention.STANDARD_DNU, image.doesNotUnderstand, arity);
+                return new DispatchFailureResult(dnuMethod, new ClassObject[]{this}, arity);
             } else {
                 throw SqueakException.create("Fatal dispatch error: #doesNotUnderstand: not found in", this);
             }
         }
 
         // --- CannotInterpret Path (Hit a nil dictionary) ---
-        int depth = 1;
-        ClassObject searchClass = current.getSuperclassOrNull();
-        final NativeObject selector = image.cannotInterpretSelector;
-        final int messageSelectorHash = selector.getSqueakHashInt();
+        final ArrayList<ClassObject> lookupClasses = new ArrayList<>();
+        lookupClasses.add(this);
+
+        ClassObject passStartClass = current.getSuperclassOrNull();
+        ClassObject searchClass = passStartClass;
+        final NativeObject ciSelector = image.cannotInterpretSelector;
+        final int ciSelectorHash = ciSelector.getSqueakHashInt();
 
         while (searchClass != null) {
+            assert searchClass.assertNotForwarded();
             if (searchClass.methodDict == null) {
-                depth++;
+                lookupClasses.add(passStartClass);
+                passStartClass = searchClass.getSuperclassOrNull();
+                searchClass = passStartClass;
             } else {
-                final Object result = lookupMethodInDictionary(searchClass.getResolvedMethodDict(), selector, messageSelectorHash);
-                if (result instanceof CompiledCodeObject ciMethod) {
-                    return new DispatchFailureResult(ciMethod, depth, FallbackConvention.CANNOT_INTERPRET, selector, arity);
+                final Object result = lookupMethodInDictionary(searchClass.getResolvedMethodDict(), ciSelector, ciSelectorHash);
+                if (result instanceof final CompiledCodeObject ciMethod) {
+                    return new DispatchFailureResult(ciMethod, lookupClasses.toArray(new ClassObject[0]), arity);
                 }
+                searchClass = searchClass.getSuperclassOrNull();
             }
-            searchClass = searchClass.getSuperclassOrNull();
         }
 
-        throw SqueakException.create("Fatal dispatch error: #cannotInterpret: not found in superclass chain of", this);
+        if (passStartClass != null) {
+            lookupClasses.add(passStartClass);
+            final CompiledCodeObject dnuMethod = passStartClass.lookupMethodInMethodDictSlow(image.doesNotUnderstand);
+            if (dnuMethod != null) {
+                return new DispatchFailureResult(dnuMethod, lookupClasses.toArray(new ClassObject[0]), arity);
+            }
+        }
+
+        throw SqueakException.create("Fatal dispatch error: neither #cannotInterpret: nor #doesNotUnderstand: found in superclass chain of", this);
     }
 
     /**

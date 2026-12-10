@@ -1089,7 +1089,7 @@ public final class InterpreterV3PlusClosuresNode extends AbstractInterpreterNode
         } catch (final AbstractStandardSendReturn r) {
             result = handleReturnException(frame, currentPC, r);
         }
-        push(frame, sp++, followForwarded(currentPC, result));
+        pushFollowed(frame, currentPC, sp++, result);
         return sp;
     }
 

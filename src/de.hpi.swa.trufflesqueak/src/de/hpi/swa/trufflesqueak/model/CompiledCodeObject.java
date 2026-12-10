@@ -11,6 +11,7 @@ import static de.hpi.swa.trufflesqueak.nodes.interpreter.AbstractDecoder.trailer
 import java.util.Arrays;
 
 import org.graalvm.collections.UnmodifiableEconomicMap;
+
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
@@ -23,6 +24,7 @@ import com.oracle.truffle.api.dsl.NeverDefault;
 import com.oracle.truffle.api.frame.FrameDescriptor;
 import com.oracle.truffle.api.source.Source;
 import com.oracle.truffle.api.utilities.CyclicAssumption;
+
 import de.hpi.swa.trufflesqueak.exceptions.PrimitiveFailed;
 import de.hpi.swa.trufflesqueak.image.SqueakImageChunk;
 import de.hpi.swa.trufflesqueak.image.SqueakImageConstants;
@@ -287,17 +289,18 @@ public final class CompiledCodeObject extends AbstractSqueakObjectWithClassAndHa
         }
     }
 
+    @TruffleBoundary
     public RootCallTarget getCallTarget() {
-        final ExecutionData data = executionData;
-        if (data != null && data.callTarget != null) {
-            return data.callTarget;
-        } else {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
-            assert !(hasPrimitive() && PrimitiveNodeFactory.isNonFailing(this)) : "Should not create rood node for non failing primitives";
-            final RootCallTarget callTarget = new StartContextRootNode(SqueakImageContext.getSlow(), this).getCallTarget();
-            getExecutionData().callTarget = callTarget;
-            return callTarget;
+        if (getExecutionData().callTarget == null) {
+            initializeCallTarget();
         }
+        return executionData.callTarget;
+    }
+
+    @TruffleBoundary
+    private void initializeCallTarget() {
+        assert !(hasPrimitive() && PrimitiveNodeFactory.isNonFailing(this)) : "Should not create rood node for non failing primitives";
+        executionData.callTarget = new StartContextRootNode(SqueakImageContext.getSlow(), this).getCallTarget();
     }
 
     private void invalidateCallTarget() {
@@ -561,26 +564,26 @@ public final class CompiledCodeObject extends AbstractSqueakObjectWithClassAndHa
     }
 
     @Idempotent
+    @TruffleBoundary
     public DispatchPrimitiveNode getPrimitiveNodeOrNull() {
-        final ExecutionData data = executionData;
-        if (data != null && data.primitiveNodeOrNull != UNINITIALIZED_PRIMITIVE_NODE) {
-            return data.primitiveNodeOrNull;
-        } else {
-            CompilerDirectives.transferToInterpreterAndInvalidate();
-            final DispatchPrimitiveNode primitiveNodeOrNull = newPrimitiveNodeOrNull();
-            getExecutionData().primitiveNodeOrNull = primitiveNodeOrNull;
-            return primitiveNodeOrNull;
+        if (getExecutionData().primitiveNodeOrNull == UNINITIALIZED_PRIMITIVE_NODE) {
+            initializePrimitiveNodeOrNull();
         }
+        return executionData.primitiveNodeOrNull;
     }
 
-    private DispatchPrimitiveNode newPrimitiveNodeOrNull() {
+    @TruffleBoundary
+    private void initializePrimitiveNodeOrNull() {
         if (hasPrimitive()) {
             final AbstractPrimitiveNode nodeOrNull = PrimitiveNodeFactory.getOrCreateIndexedOrNamed(this);
             if (nodeOrNull != null) {
-                return DispatchPrimitiveNode.create(nodeOrNull, getNumArgs());
+                executionData.primitiveNodeOrNull = DispatchPrimitiveNode.create(nodeOrNull, getNumArgs());
+            } else {
+                executionData.primitiveNodeOrNull = null;
             }
+        } else {
+            executionData.primitiveNodeOrNull = null;
         }
-        return null;
     }
 
     /** Forces a new lookup of the primitive of this method (see primitive 89). */

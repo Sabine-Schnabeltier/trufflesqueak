@@ -2579,7 +2579,7 @@ public final class InterpreterSistaV1Node extends AbstractInterpreterNode {
         } catch (final AbstractStandardSendReturn r) {
             result = handleReturnException(frame, pc, r);
         }
-        push(frame, vstate.sp++, followForwarded(pc, result));
+        pushFollowed(frame, pc, vstate.sp++, result);
         vstate.resetExtAB();
         return nextPC;
     }

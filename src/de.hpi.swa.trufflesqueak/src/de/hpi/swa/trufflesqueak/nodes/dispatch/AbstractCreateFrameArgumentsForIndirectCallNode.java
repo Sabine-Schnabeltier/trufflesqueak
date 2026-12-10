@@ -6,6 +6,7 @@
  */
 package de.hpi.swa.trufflesqueak.nodes.dispatch;
 
+import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.frame.VirtualFrame;
 import com.oracle.truffle.api.nodes.Node;
 import com.oracle.truffle.api.profiles.InlinedConditionProfile;
@@ -19,18 +20,26 @@ import de.hpi.swa.trufflesqueak.util.FrameAccess;
 
 public abstract class AbstractCreateFrameArgumentsForIndirectCallNode extends AbstractNode {
     protected static final Object[] newMessage(final Node node,
-                    final VirtualFrame senderFrame, final Object receiver, final Object[] arguments, final ClassObject receiverClass,
+                    final VirtualFrame senderFrame, final Object receiver, final Object[] arguments,
                     final NativeObject selector, final ClassObject.DispatchFailureResult result,
                     final SqueakImageContext image,
-                    final InlinedConditionProfile isCannotInterpretProfile,
-                    final AbstractPointersObjectWriteNode writeNode,
-                    final CreateMessageNode createMessageNode) {
-        final PointersObject message;
-        if (isCannotInterpretProfile.profile(node, result.convention() == ClassObject.FallbackConvention.CANNOT_INTERPRET)) {
-            message = DispatchUtils.buildNestedMessage(createMessageNode, selector, result.fallbackSelector(), receiver, arguments, result.fallbackDepth());
-        } else {
-            message = image.newMessage(writeNode, selector, receiverClass, arguments);
+                    final InlinedConditionProfile isNestedProfile,
+                    final AbstractPointersObjectWriteNode writeNode) {
+        final ClassObject[] lookupClasses = result.lookupClasses();
+        PointersObject message = image.newMessage(writeNode, selector, lookupClasses[0], arguments);
+        if (isNestedProfile.profile(node, lookupClasses.length > 1)) {
+            message = wrapNestedMessages(image, writeNode, message, lookupClasses);
         }
         return FrameAccess.newMessageFallbackWith(senderFrame, receiver, message);
+    }
+
+    @TruffleBoundary
+    private static PointersObject wrapNestedMessages(final SqueakImageContext image,
+                    final AbstractPointersObjectWriteNode writeNode, PointersObject message, final ClassObject[] lookupClasses) {
+        final NativeObject ciSelector = image.cannotInterpretSelector;
+        for (int i = 1; i < lookupClasses.length; i++) {
+            message = image.newMessage(writeNode, ciSelector, lookupClasses[i], new Object[]{message});
+        }
+        return message;
     }
 }

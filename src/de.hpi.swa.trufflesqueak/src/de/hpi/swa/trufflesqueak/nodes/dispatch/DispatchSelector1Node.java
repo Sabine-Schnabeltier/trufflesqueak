@@ -9,6 +9,7 @@ package de.hpi.swa.trufflesqueak.nodes.dispatch;
 import com.oracle.truffle.api.Assumption;
 import com.oracle.truffle.api.CompilerAsserts;
 import com.oracle.truffle.api.CompilerDirectives;
+import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.HostCompilerDirectives;
 import com.oracle.truffle.api.dsl.Bind;
@@ -68,7 +69,7 @@ public final class DispatchSelector1Node extends AbstractDispatchSelectorNode {
         @Specialization(guards = "guard.check(receiver)", assumptions = "dispatchDirectNode.getAssumptions()", limit = "INLINE_METHOD_CACHE_LIMIT")
         protected static final Object doDirect(final VirtualFrame frame, final Object receiver, final Object arg1,
                         @SuppressWarnings("unused") @Cached("create(receiver)") final LookupClassGuard guard,
-                        @Cached("create(selector, guard)") final DispatchDirect1Node dispatchDirectNode) {
+                        @Cached("create(selector, guard, canPrimFail)") final DispatchDirect1Node dispatchDirectNode) {
             return dispatchDirectNode.execute(frame, receiver, arg1);
         }
 
@@ -88,11 +89,6 @@ public final class DispatchSelector1Node extends AbstractDispatchSelectorNode {
         }
 
         public abstract Object execute(VirtualFrame frame, Object receiver, Object arg1);
-
-        @NeverDefault
-        protected static final DispatchDirect1Node create(final NativeObject selector, final LookupClassGuard guard) {
-            return create(selector, guard, true);
-        }
 
         @NeverDefault
         public static final DispatchDirect1Node create(final NativeObject selector, final LookupClassGuard guard, final boolean canPrimFail) {
@@ -148,15 +144,14 @@ public final class DispatchSelector1Node extends AbstractDispatchSelectorNode {
             return new DispatchDirectMethod1Node(assumptions, method);
         }
 
-        private static DispatchDirect1Node createMessageFallbackNode(final NativeObject selector, final Assumption[] assumptions, final ClassObject receiverClass) {
-            final ClassObject.DispatchFailureResult result = receiverClass.resolveDispatchFailure(selector, 1);
+        private static DispatchDirect1Node createMessageFallbackNode(final NativeObject selector, final Assumption[] assumptions, final ClassObject lookupClass) {
+            final ClassObject.DispatchFailureResult result = lookupClass.resolveDispatchFailure(selector, 1);
             final Assumption[] finalAssumptions = DispatchUtils.getAssumptionsForMessageFallback(assumptions, selector, result.fallbackMethod());
-
-            return switch (result.convention()) {
-                case SHORTCUT_DNU -> new DispatchDirectShortcutFallback1Node(finalAssumptions, selector, result.fallbackMethod());
-                case STANDARD_DNU -> new DispatchDirectDNUFallback1Node(finalAssumptions, selector, result.fallbackMethod());
-                case CANNOT_INTERPRET -> new DispatchDirectCannotInterpretFallback1Node(finalAssumptions, selector, result.fallbackMethod(), result.fallbackDepth(), result.fallbackSelector());
-            };
+            if (result.isShortcut()) {
+                return new DispatchDirectShortcutFallback1Node(finalAssumptions, selector, result.fallbackMethod());
+            } else {
+                return new DispatchDirectMessageFallback1Node(finalAssumptions, selector, result.fallbackMethod(), result.lookupClasses());
+            }
         }
     }
 
@@ -240,41 +235,18 @@ public final class DispatchSelector1Node extends AbstractDispatchSelectorNode {
         public abstract Object execute(VirtualFrame frame, Object receiver, Object arg1);
     }
 
-    static final class DispatchDirectDNUFallback1Node extends AbstractDispatchDirectFallback1Node {
+    static final class DispatchDirectMessageFallback1Node extends AbstractDispatchDirectFallback1Node {
+        @CompilationFinal(dimensions = 1) private final ClassObject[] lookupClasses;
         @Child private CreateMessageNode createMessageNode = CreateMessageNodeGen.create();
 
-        DispatchDirectDNUFallback1Node(final Assumption[] assumptions, final NativeObject selector, final CompiledCodeObject dnuMethod) {
-            super(assumptions, selector, dnuMethod);
+        DispatchDirectMessageFallback1Node(final Assumption[] assumptions, final NativeObject selector, final CompiledCodeObject fallbackMethod, final ClassObject[] lookupClasses) {
+            super(assumptions, selector, fallbackMethod);
+            this.lookupClasses = lookupClasses;
         }
 
         @Override
         public Object execute(final VirtualFrame frame, final Object receiver, final Object arg1) {
-            final PointersObject message = createMessageNode.execute(selector, receiver, new Object[]{arg1});
-            return callNode.call(FrameAccess.newMessageFallbackWith(frame, receiver, message));
-        }
-    }
-
-    static final class DispatchDirectCannotInterpretFallback1Node extends AbstractDispatchDirectFallback1Node {
-        private final int fallbackDepth;
-        private final NativeObject ciSelector;
-        @Child private CreateMessageNode createMessageNode = CreateMessageNodeGen.create();
-
-        DispatchDirectCannotInterpretFallback1Node(final Assumption[] assumptions, final NativeObject selector, final CompiledCodeObject ciMethod, final int fallbackDepth,
-                        final NativeObject ciSelector) {
-            super(assumptions, selector, ciMethod);
-            this.fallbackDepth = fallbackDepth;
-            this.ciSelector = ciSelector;
-        }
-
-        @Override
-        public Object execute(final VirtualFrame frame, final Object receiver, final Object arg1) {
-            final PointersObject message = DispatchUtils.buildNestedMessage(
-                            createMessageNode,
-                            selector,
-                            ciSelector,
-                            receiver,
-                            new Object[]{arg1},
-                            fallbackDepth);
+            final PointersObject message = createMessageNode.executeExploded(selector, lookupClasses, new Object[]{arg1});
             return callNode.call(FrameAccess.newMessageFallbackWith(frame, receiver, message));
         }
     }
@@ -407,12 +379,11 @@ public final class DispatchSelector1Node extends AbstractDispatchSelectorNode {
             protected static final Object[] doMessageFallback(final Node node, final VirtualFrame senderFrame, final Object receiver, final Object arg1, final ClassObject receiverClass,
                             @SuppressWarnings("unused") final Object lookupResult, final NativeObject selector,
                             @Bind final SqueakImageContext image,
-                            @Exclusive @Cached final InlinedConditionProfile isCannotInterpretProfile,
-                            @Exclusive @Cached(inline = false) final AbstractPointersObjectWriteNode writeNode,
-                            @Exclusive @Cached(inline = false) final CreateMessageNode createMessageNode) {
+                            @Exclusive @Cached final InlinedConditionProfile isNestedProfile,
+                            @Exclusive @Cached(inline = false) final AbstractPointersObjectWriteNode writeNode) {
                 final ClassObject.DispatchFailureResult result = image.findMethodCacheEntry(receiverClass, selector).getOrCreateDispatchFailureResult(1);
                 final Object[] arguments = new Object[]{arg1};
-                return newMessage(node, senderFrame, receiver, arguments, receiverClass, selector, result, image, isCannotInterpretProfile, writeNode, createMessageNode);
+                return newMessage(node, senderFrame, receiver, arguments, selector, result, image, isNestedProfile, writeNode);
             }
 
             @Specialization(guards = "lookupResult == null", replaces = "doMessageFallback")
@@ -421,15 +392,14 @@ public final class DispatchSelector1Node extends AbstractDispatchSelectorNode {
                             @SuppressWarnings("unused") final Object lookupResult, final NativeObject selector,
                             @Bind final SqueakImageContext image,
                             @Exclusive @Cached final InlinedConditionProfile isShortcutProfile,
-                            @Exclusive @Cached final InlinedConditionProfile isCannotInterpretProfile,
-                            @Exclusive @Cached(inline = false) final AbstractPointersObjectWriteNode writeNode,
-                            @Exclusive @Cached(inline = false) final CreateMessageNode createMessageNode) {
+                            @Exclusive @Cached final InlinedConditionProfile isNestedProfile,
+                            @Exclusive @Cached(inline = false) final AbstractPointersObjectWriteNode writeNode) {
                 final ClassObject.DispatchFailureResult result = image.findMethodCacheEntry(receiverClass, selector).getOrCreateDispatchFailureResult(1);
-                if (isShortcutProfile.profile(node, result.convention() == ClassObject.FallbackConvention.SHORTCUT_DNU)) {
+                if (isShortcutProfile.profile(node, result.isShortcut())) {
                     return FrameAccess.newWith(senderFrame, null, receiver, arg1, selector);
                 } else {
                     final Object[] arguments = new Object[]{arg1};
-                    return newMessage(node, senderFrame, receiver, arguments, receiverClass, selector, result, image, isCannotInterpretProfile, writeNode, createMessageNode);
+                    return newMessage(node, senderFrame, receiver, arguments, selector, result, image, isNestedProfile, writeNode);
                 }
             }
 
