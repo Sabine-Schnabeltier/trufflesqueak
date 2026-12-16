@@ -156,7 +156,7 @@ public final class StoragePrimitives extends AbstractPrimitiveFactoryHolder {
         }
 
         private static int checkSize(final ClassObject receiver, final long size) {
-            if (size == 0 || receiver.isVariable() && 0 < size && size <= Integer.MAX_VALUE) {
+            if (0 <= size && size <= Integer.MAX_VALUE) {
                 return (int) size;
             }
             /* Keep the error paths out of compiled code. */

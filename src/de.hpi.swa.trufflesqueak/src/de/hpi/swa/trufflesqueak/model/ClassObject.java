@@ -15,7 +15,6 @@ import com.oracle.truffle.api.CompilerDirectives.CompilationFinal;
 import com.oracle.truffle.api.CompilerDirectives.TruffleBoundary;
 import com.oracle.truffle.api.utilities.CyclicAssumption;
 
-import de.hpi.swa.trufflesqueak.exceptions.PrimitiveFailed;
 import de.hpi.swa.trufflesqueak.exceptions.SqueakExceptions.SqueakException;
 import de.hpi.swa.trufflesqueak.image.SqueakImageChunk;
 import de.hpi.swa.trufflesqueak.image.SqueakImageConstants;
@@ -26,7 +25,6 @@ import de.hpi.swa.trufflesqueak.model.layout.ObjectLayout;
 import de.hpi.swa.trufflesqueak.model.layout.ObjectLayouts.CLASS;
 import de.hpi.swa.trufflesqueak.model.layout.ObjectLayouts.CLASS_DESCRIPTION;
 import de.hpi.swa.trufflesqueak.model.layout.ObjectLayouts.CLASS_TRAIT;
-import de.hpi.swa.trufflesqueak.model.layout.ObjectLayouts.CONTEXT;
 import de.hpi.swa.trufflesqueak.model.layout.ObjectLayouts.METACLASS;
 import de.hpi.swa.trufflesqueak.model.layout.ObjectLayouts.METHOD_DICT;
 import de.hpi.swa.trufflesqueak.nodes.accessing.AbstractPointersObjectNodes.AbstractPointersObjectReadNode;
@@ -50,6 +48,7 @@ public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
 
     @CompilationFinal private CyclicAssumption classHierarchyAndMethodDictStable;
     @CompilationFinal private ObjectLayout layout;
+    @CompilationFinal private AbstractInstanceAllocator allocator;
     /* Shared by all send sites that cache this class, created lazily. */
     private LookupClassGuard lookupClassGuard;
     /* Lookup assumptions whose lookup went through this class (see SqueakImageContext#getLookupAssumption). */
@@ -124,6 +123,38 @@ public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
     public void updateLayout(final ObjectLayout newLayout) {
         assert layout == null || !layout.isValid() : "Old layout not invalidated";
         layout = newLayout;
+    }
+
+    public AbstractInstanceAllocator getAllocator() {
+        AbstractInstanceAllocator alloc = allocator;
+        if (alloc == null) {
+            /*
+             * Only invalidate code that folded this class. Uncached allocations see many classes,
+             * and the first instance of each must not invalidate them.
+             */
+            if (CompilerDirectives.isPartialEvaluationConstant(this)) {
+                CompilerDirectives.transferToInterpreterAndInvalidate();
+            }
+            alloc = initializeAllocator();
+        }
+        return alloc;
+    }
+
+    @TruffleBoundary
+    private AbstractInstanceAllocator initializeAllocator() {
+        assert format >= 0 : this + " needs a format before it can have an allocator";
+        final AbstractInstanceAllocator resolved = AbstractInstanceAllocator.forClass(this);
+        allocator = resolved;
+        return resolved;
+    }
+
+    public void invalidateAllocator() {
+        if (allocator != null) {
+            allocator = null;
+            if (layout != null) {
+                layout.renewValidAssumption("allocator invalidated");
+            }
+        }
     }
 
     @Override
@@ -227,6 +258,7 @@ public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
         if (!instancesAreClasses) {
             CompilerDirectives.transferToInterpreterAndInvalidate();
             instancesAreClasses = true;
+            invalidateAllocator();
         }
     }
 
@@ -302,17 +334,17 @@ public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
      * {@link #getLayout()}.
      */
     public AbstractSqueakObjectWithHash newInstance() {
-        if (CompilerDirectives.isPartialEvaluationConstant(this)) {
-            return newInstanceOfAnyFormat(0);
+        final AbstractInstanceAllocator alloc = getAllocator();
+        if (!CompilerDirectives.inCompiledCode() || CompilerDirectives.isPartialEvaluationConstant(this)) {
+            return alloc.newInstance(this);
         }
         /* Compiled code for unknown classes only inlines the most common cases. */
-        final int instSpec = getInstanceSpecification();
-        if (instSpec == 1 && !instancesAreClasses) {
-            return new PointersObject(this, getLayout());
-        } else if (instSpec == 0) {
-            return new EmptyObject(this);
+        if (alloc == AbstractInstanceAllocator.PointersAllocator.INSTANCE) {
+            return AbstractInstanceAllocator.PointersAllocator.INSTANCE.newInstance(this);
+        } else if (alloc == AbstractInstanceAllocator.EmptyAllocator.INSTANCE) {
+            return AbstractInstanceAllocator.EmptyAllocator.INSTANCE.newInstance(this);
         } else {
-            return newInstanceOfAnyFormatBoundary(0);
+            return newInstanceBoundary(alloc);
         }
     }
 
@@ -322,88 +354,30 @@ public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
      * on the assumption of {@link #getLayout()}.
      */
     public AbstractSqueakObjectWithHash newInstance(final int extraSize) {
-        if (CompilerDirectives.isPartialEvaluationConstant(this)) {
-            return newInstanceOfAnyFormat(extraSize);
+        final AbstractInstanceAllocator alloc = getAllocator();
+        if (!CompilerDirectives.inCompiledCode() || CompilerDirectives.isPartialEvaluationConstant(this)) {
+            return alloc.newInstance(this, extraSize);
         }
         /* Compiled code for unknown classes only inlines the most common cases. */
-        final int instSpec = getInstanceSpecification();
-        if (instSpec == 2) {
-            return ArrayObject.createEmptyStrategy(this, extraSize);
-        } else if (instSpec == 16) {
-            return NativeObject.newNativeBytes(this, extraSize);
-        } else if (instSpec == 10 && !image.isFloatClass(this)) {
-            return NativeObject.newNativeInts(this, extraSize);
+        if (alloc == AbstractInstanceAllocator.ArrayAllocator.INSTANCE) {
+            return AbstractInstanceAllocator.ArrayAllocator.INSTANCE.newInstance(this, extraSize);
+        } else if (alloc == AbstractInstanceAllocator.NativeBytesAllocator.INSTANCE) {
+            return AbstractInstanceAllocator.NativeBytesAllocator.INSTANCE.newInstance(this, extraSize);
+        } else if (alloc == AbstractInstanceAllocator.NativeIntsAllocator.INSTANCE) {
+            return AbstractInstanceAllocator.NativeIntsAllocator.INSTANCE.newInstance(this, extraSize);
         } else {
-            return newInstanceOfAnyFormatBoundary(extraSize);
+            return newInstanceBoundary(alloc, extraSize);
         }
     }
 
     @TruffleBoundary
-    private AbstractSqueakObjectWithHash newInstanceOfAnyFormatBoundary(final int extraSize) {
-        return newInstanceOfAnyFormat(extraSize);
+    private AbstractSqueakObjectWithHash newInstanceBoundary(final AbstractInstanceAllocator alloc) {
+        return alloc.newInstance(this);
     }
 
-    private AbstractSqueakObjectWithHash newInstanceOfAnyFormat(final int extraSize) {
-        final int instSpec = getInstanceSpecification();
-        switch (instSpec) {
-            case 0: // zero-sized
-                return new EmptyObject(this);
-            case 1: // non-indexable with inst vars
-                assert extraSize == 0;
-                if (instancesAreClasses) {
-                    assert !image.isMetaClass(this) || getBasicInstanceSize() == METACLASS.INST_SIZE;
-                    return new ClassObject(image, this, image.isMetaClass(this) ? METACLASS.INST_SIZE : getBasicInstanceSize() + METACLASS.INST_SIZE);
-                } else {
-                    assert !image.isMetaClass(this) : "Metaclass must be marked as instantiating classes";
-                    return new PointersObject(this, getLayout());
-                }
-            case 2: // indexable with no inst vars
-                assert getBasicInstanceSize() == 0;
-                return ArrayObject.createEmptyStrategy(this, extraSize);
-            case 3: // indexable with inst vars
-                if (image.isMethodContextClass(this)) {
-                    assert getBasicInstanceSize() == CONTEXT.INST_SIZE;
-                    return new ContextObject(extraSize);
-                } else if (image.isBlockClosureClass(this)) {
-                    return new BlockClosureObject(true, extraSize);
-                } else if (image.isFullBlockClosureClass(this)) {
-                    return new BlockClosureObject(false, extraSize);
-                } else {
-                    return new VariablePointersObject(this, getLayout(), extraSize);
-                }
-            case 4: // weak
-                return new WeakVariablePointersObject(this, getLayout(), extraSize);
-            case 5: // ephemeron
-                assert extraSize == 0;
-                return new EphemeronObject(image, this, getLayout());
-            case 9: // 64-bit indexable
-                assert getBasicInstanceSize() == 0;
-                return NativeObject.newNativeLongs(this, extraSize);
-            case 10: // 32-bit indexable
-                if (image.isFloatClass(this)) {
-                    if (extraSize != 2) {
-                        throw PrimitiveFailed.throwBadReceiverInInterpreter();
-                    }
-                    return new FloatObject();
-                } else {
-                    assert getBasicInstanceSize() == 0;
-                    return NativeObject.newNativeInts(this, extraSize);
-                }
-            case 12: // 16-bit indexable
-                assert getBasicInstanceSize() == 0;
-                return NativeObject.newNativeShorts(this, extraSize);
-            default:
-                if (16 <= instSpec && instSpec < 24) { // 8-bit indexable
-                    assert getBasicInstanceSize() == 0;
-                    return NativeObject.newNativeBytes(this, extraSize);
-                } else {
-                    /*
-                     * Immediate classes, unused formats, and compiled methods, which are created
-                     * with primitive 79.
-                     */
-                    throw PrimitiveFailed.throwBadReceiverInInterpreter();
-                }
-        }
+    @TruffleBoundary
+    private AbstractSqueakObjectWithHash newInstanceBoundary(final AbstractInstanceAllocator alloc, final int extraSize) {
+        return alloc.newInstance(this, extraSize);
     }
 
     public void setFormat(final long format) {
@@ -412,6 +386,7 @@ public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
         }
         final int oldBasicInstanceSize = getBasicInstanceSize();
         this.format = format;
+        allocator = null;
         final ObjectLayout currentLayout = layout;
         if (currentLayout != null) {
             final int newBasicInstanceSize = getBasicInstanceSize();
@@ -519,6 +494,9 @@ public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
         assert superclass == null || superclass.assertNotForwarded();
         invalidateClassHierarchyAndMethodDictStableAssumption("new superclass");
         this.superclass = superclass;
+        if (!instancesAreClasses && image.metaClass != null && superclass != null && superclass.includesBehavior(image.metaClass)) {
+            setInstancesAreClasses();
+        }
         /*
          * TODO: Instead of a full global flush, this should be refined to only flush entries in
          * image.methodCache where the entry's class is `this` class or a subclass of `this` class.
@@ -700,9 +678,10 @@ public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
     public void become(final ClassObject other) {
         becomeOtherClass(other);
 
-        final boolean otherInstancesAreClasses = image.isMetaClass(other.getSqueakClass());
+        final boolean otherInstancesAreClasses = other.instancesAreClasses;
         if (instancesAreClasses != otherInstancesAreClasses) {
             CompilerDirectives.transferToInterpreterAndInvalidate();
+            other.instancesAreClasses = instancesAreClasses;
             instancesAreClasses = otherInstancesAreClasses;
         }
 
@@ -720,6 +699,8 @@ public final class ClassObject extends AbstractSqueakObjectWithClassAndHash {
         setMethodDict(otherMethodDict);
         setFormat(otherFormat);
         setOtherPointers(otherPointers);
+        other.invalidateAllocator();
+        invalidateAllocator();
     }
 
     private CyclicAssumption classHierarchyAndMethodDictStable() {
