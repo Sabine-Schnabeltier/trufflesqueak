@@ -21,16 +21,16 @@ public abstract class AbstractInstanceAllocator {
      * Instantiates {@code cls} without indexable fields (primitive 70 / {@code basicNew}). Fails by
      * default for immediates, {@code CompiledMethod}, unused formats, and {@code Float}.
      */
-    public AbstractSqueakObjectWithHash newInstance(final ClassObject cls) {
+    public AbstractSqueakObjectWithHash newInstance(@SuppressWarnings("unused") final ClassObject cls) {
         throw PrimitiveFailed.throwBadReceiverInInterpreter();
     }
 
     /**
      * Instantiates {@code cls} with {@code extraSize} indexable fields (primitive 71 /
-     * {@code basicNew:}). Fails by default for fixed-size classes, immediates,
-     * {@code CompiledMethod}, and unused formats.
+     * {@code basicNew:}). Fixed-size classes accept {@code extraSize == 0}; immediates,
+     * {@code CompiledMethod}, unused formats, and non-zero sizes on fixed-size classes fail.
      */
-    public AbstractSqueakObjectWithHash newInstance(final ClassObject cls, final int extraSize) {
+    public AbstractSqueakObjectWithHash newInstance(@SuppressWarnings("unused") final ClassObject cls, @SuppressWarnings("unused") final int extraSize) {
         throw PrimitiveFailed.throwBadReceiverInInterpreter();
     }
 
@@ -70,6 +70,16 @@ public abstract class AbstractInstanceAllocator {
         };
     }
 
+    private abstract static class AbstractFixedInstanceAllocator extends AbstractInstanceAllocator {
+        @Override
+        public final AbstractSqueakObjectWithHash newInstance(final ClassObject cls, final int extraSize) {
+            if (extraSize == 0) {
+                return newInstance(cls);
+            }
+            throw PrimitiveFailed.throwBadReceiverInInterpreter();
+        }
+    }
+
     private abstract static class AbstractVariableInstanceAllocator extends AbstractInstanceAllocator {
         @Override
         public final AbstractSqueakObjectWithHash newInstance(final ClassObject cls) {
@@ -85,7 +95,7 @@ public abstract class AbstractInstanceAllocator {
         }
     }
 
-    static final class EmptyAllocator extends AbstractInstanceAllocator {
+    static final class EmptyAllocator extends AbstractFixedInstanceAllocator {
         static final EmptyAllocator INSTANCE = new EmptyAllocator();
 
         private EmptyAllocator() {
@@ -97,7 +107,7 @@ public abstract class AbstractInstanceAllocator {
         }
     }
 
-    static final class PointersAllocator extends AbstractInstanceAllocator {
+    static final class PointersAllocator extends AbstractFixedInstanceAllocator {
         static final PointersAllocator INSTANCE = new PointersAllocator();
 
         private PointersAllocator() {
@@ -109,7 +119,7 @@ public abstract class AbstractInstanceAllocator {
         }
     }
 
-    private static final class ClassAllocator extends AbstractInstanceAllocator {
+    private static final class ClassAllocator extends AbstractFixedInstanceAllocator {
         static final ClassAllocator INSTANCE = new ClassAllocator();
 
         private ClassAllocator() {
@@ -124,7 +134,7 @@ public abstract class AbstractInstanceAllocator {
         }
     }
 
-    private static final class EphemeronAllocator extends AbstractInstanceAllocator {
+    private static final class EphemeronAllocator extends AbstractFixedInstanceAllocator {
         static final EphemeronAllocator INSTANCE = new EphemeronAllocator();
 
         private EphemeronAllocator() {
@@ -169,7 +179,7 @@ public abstract class AbstractInstanceAllocator {
         }
 
         @Override
-        public AbstractSqueakObjectWithHash newInstance(final ClassObject cls, final int extraSize) {
+        public AbstractSqueakObjectWithHash newInstance(@SuppressWarnings("unused") final ClassObject cls, final int extraSize) {
             return new BlockClosureObject(true, extraSize);
         }
     }
@@ -181,7 +191,7 @@ public abstract class AbstractInstanceAllocator {
         }
 
         @Override
-        public AbstractSqueakObjectWithHash newInstance(final ClassObject cls, final int extraSize) {
+        public AbstractSqueakObjectWithHash newInstance(@SuppressWarnings("unused") final ClassObject cls, final int extraSize) {
             return new BlockClosureObject(false, extraSize);
         }
     }
@@ -230,7 +240,7 @@ public abstract class AbstractInstanceAllocator {
         }
 
         @Override
-        public AbstractSqueakObjectWithHash newInstance(final ClassObject cls, final int extraSize) {
+        public AbstractSqueakObjectWithHash newInstance(@SuppressWarnings("unused") final ClassObject cls, final int extraSize) {
             if (extraSize != 2) {
                 throw PrimitiveFailed.throwBadReceiverInInterpreter();
             }
