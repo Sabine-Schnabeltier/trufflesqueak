@@ -17,6 +17,7 @@ import static org.junit.Assert.assertTrue;
 import java.math.BigInteger;
 
 import org.junit.Test;
+import de.hpi.swa.trufflesqueak.nodes.accessing.ArrayObjectNodes.ArrayObjectWriteNode;
 import de.hpi.swa.trufflesqueak.exceptions.PrimitiveFailed;
 import de.hpi.swa.trufflesqueak.interop.WrapToSqueakNode;
 import de.hpi.swa.trufflesqueak.io.SqueakIOConstants;
@@ -85,11 +86,22 @@ public final class SqueakPrimitiveTest extends AbstractSqueakTestCaseWithDummyIm
 
     @Test
     public void testPrimPointsToInDoubleArray() {
-        final ArrayObject array = ArrayObject.createWithStorage(image.arrayClass, new double[]{1.5, -0.0, ArrayObject.DOUBLE_NIL_TAG});
-        assertTrue((boolean) runPrimitive(132, array, NilObject.SINGLETON));
-        assertTrue((boolean) runPrimitive(132, array, 1.5));
-        assertTrue((boolean) runPrimitive(132, array, -0.0));
-        assertFalse((boolean) runPrimitive(132, array, 0.0));
+        final ArrayObject contiguous = ArrayObject.createEmptyStrategy(image.arrayClass, 3);
+        ArrayObjectWriteNode.executeUncached(contiguous, 0, 1.5);
+        ArrayObjectWriteNode.executeUncached(contiguous, 1, -0.0);
+        assertTrue((boolean) runPrimitive(132, contiguous, NilObject.SINGLETON));
+        assertTrue((boolean) runPrimitive(132, contiguous, 1.5));
+        assertTrue((boolean) runPrimitive(132, contiguous, -0.0));
+        assertFalse((boolean) runPrimitive(132, contiguous, 0.0));
+
+        final ArrayObject sparse = ArrayObject.createEmptyStrategy(image.arrayClass, 3);
+        ArrayObjectWriteNode.executeUncached(sparse, 0, 1.5);
+        ArrayObjectWriteNode.executeUncached(sparse, 2, -0.0);
+        assertTrue((boolean) runPrimitive(132, sparse, NilObject.SINGLETON));
+        assertTrue((boolean) runPrimitive(132, sparse, 1.5));
+        assertTrue((boolean) runPrimitive(132, sparse, -0.0));
+        assertFalse((boolean) runPrimitive(132, sparse, 0.0));
+
         assertFalse((boolean) runPrimitive(132, ArrayObject.createWithStorage(image.arrayClass, new double[]{1.5}), NilObject.SINGLETON));
     }
 

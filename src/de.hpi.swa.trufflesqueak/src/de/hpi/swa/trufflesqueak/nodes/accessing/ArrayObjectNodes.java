@@ -56,17 +56,27 @@ public final class ArrayObjectNodes {
         }
 
         @Specialization(guards = "obj.isLongType()")
-        protected static final Object doArrayOfLongs(final Node node, final ArrayObject obj, final long index,
-                        @Shared("nilProfile") @Cached final InlinedConditionProfile nilProfile) {
-            final long value = obj.getLong(index);
-            return nilProfile.profile(node, value == ArrayObject.LONG_NIL_TAG) ? NilObject.SINGLETON : value;
+        protected static final long doPackedLongs(final ArrayObject obj, final long index) {
+            return obj.getLong(index);
+        }
+
+        @Specialization(guards = "obj.isPartiallyEmptyLongType()")
+        protected static final Object doPartiallyEmptyLongs(final Node node, final ArrayObject obj, final long index,
+                        @Exclusive @Cached final InlinedConditionProfile contiguousProfile,
+                        @Exclusive @Cached final InlinedConditionProfile hitOrNilProfile) {
+            return obj.getPartiallyEmptyLongStorage().read(index, contiguousProfile, hitOrNilProfile, node);
         }
 
         @Specialization(guards = "obj.isDoubleType()")
-        protected static final Object doArrayOfDoubles(final Node node, final ArrayObject obj, final long index,
-                        @Shared("nilProfile") @Cached final InlinedConditionProfile nilProfile) {
-            final double value = obj.getDouble(index);
-            return nilProfile.profile(node, Double.doubleToRawLongBits(value) == ArrayObject.DOUBLE_NIL_TAG_LONG) ? NilObject.SINGLETON : value;
+        protected static final double doPackedDoubles(final ArrayObject obj, final long index) {
+            return obj.getDouble(index);
+        }
+
+        @Specialization(guards = "obj.isPartiallyEmptyDoubleType()")
+        protected static final Object doPartiallyEmptyDoubles(final Node node, final ArrayObject obj, final long index,
+                        @Exclusive @Cached final InlinedConditionProfile contiguousProfile,
+                        @Exclusive @Cached final InlinedConditionProfile hitOrNilProfile) {
+            return obj.getPartiallyEmptyDoubleStorage().read(index, contiguousProfile, hitOrNilProfile, node);
         }
 
         @Specialization(guards = "obj.isBooleanType()")
@@ -84,14 +94,7 @@ public final class ArrayObjectNodes {
             }
         }
 
-        @Specialization(guards = "obj.isCharType()")
-        protected static final Object doArrayOfChars(final Node node, final ArrayObject obj, final long index,
-                        @Shared("nilProfile") @Cached final InlinedConditionProfile nilProfile) {
-            final char value = obj.getChar(index);
-            return nilProfile.profile(node, value == ArrayObject.CHAR_NIL_TAG) ? NilObject.SINGLETON : value;
-        }
-
-        @Specialization(guards = {"obj.isEmptyType()"})
+        @Specialization(guards = "obj.isEmptyType()")
         protected static final NilObject doEmptyArray(final ArrayObject obj, final long index) {
             assert 0 <= index && index < obj.getEmptyLength() : "Unexpected index: " + index;
             return NilObject.SINGLETON;
@@ -115,18 +118,23 @@ public final class ArrayObjectNodes {
         }
 
         @Specialization(guards = "obj.isLongType()")
-        protected static final ArrayObject doArrayOfLongs(final ArrayObject obj) {
+        protected static final ArrayObject doPackedLongs(final ArrayObject obj) {
             return new ArrayObject(obj, obj.getLongStorage().clone());
         }
 
+        @Specialization(guards = "obj.isPartiallyEmptyLongType()")
+        protected static final ArrayObject doPartiallyEmptyLongs(final ArrayObject obj) {
+            return new ArrayObject(obj, obj.getPartiallyEmptyLongStorage().copy());
+        }
+
         @Specialization(guards = "obj.isDoubleType()")
-        protected static final ArrayObject doArrayOfDoubles(final ArrayObject obj) {
+        protected static final ArrayObject doPackedDoubles(final ArrayObject obj) {
             return new ArrayObject(obj, obj.getDoubleStorage().clone());
         }
 
-        @Specialization(guards = "obj.isCharType()")
-        protected static final ArrayObject doArrayOfChars(final ArrayObject obj) {
-            return new ArrayObject(obj, obj.getCharStorage().clone());
+        @Specialization(guards = "obj.isPartiallyEmptyDoubleType()")
+        protected static final ArrayObject doPartiallyEmptyDoubles(final ArrayObject obj) {
+            return new ArrayObject(obj, obj.getPartiallyEmptyDoubleStorage().copy());
         }
 
         @Specialization(guards = "obj.isBooleanType()")
@@ -156,8 +164,13 @@ public final class ArrayObjectNodes {
         }
 
         @Specialization(guards = "obj.isLongType()")
-        protected static final int doArrayObjectOfLongs(final ArrayObject obj) {
+        protected static final int doPackedLongs(final ArrayObject obj) {
             return obj.getLongLength();
+        }
+
+        @Specialization(guards = "obj.isPartiallyEmptyLongType()")
+        protected static final int doPartiallyEmptyLongs(final ArrayObject obj) {
+            return obj.getPartiallyEmptyLongLength();
         }
 
         @Specialization(guards = "obj.isEmptyType()")
@@ -166,18 +179,18 @@ public final class ArrayObjectNodes {
         }
 
         @Specialization(guards = "obj.isDoubleType()")
-        protected static final int doArrayObjectOfDoubles(final ArrayObject obj) {
+        protected static final int doPackedDoubles(final ArrayObject obj) {
             return obj.getDoubleLength();
+        }
+
+        @Specialization(guards = "obj.isPartiallyEmptyDoubleType()")
+        protected static final int doPartiallyEmptyDoubles(final ArrayObject obj) {
+            return obj.getPartiallyEmptyDoubleLength();
         }
 
         @Specialization(guards = "obj.isBooleanType()")
         protected static final int doArrayObjectOfBooleans(final ArrayObject obj) {
             return obj.getBooleanLength();
-        }
-
-        @Specialization(guards = "obj.isCharType()")
-        protected static final int doArrayObjectOfChars(final ArrayObject obj) {
-            return obj.getCharLength();
         }
     }
 
@@ -215,40 +228,39 @@ public final class ArrayObjectNodes {
         }
 
         @Specialization(guards = "obj.isLongType()")
-        protected static final Object[] doArrayOfLongs(final Node node, final ArrayObject obj,
-                        @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
+        protected static final Object[] doPackedLongs(final ArrayObject obj) {
             final long[] longs = obj.getLongStorage();
             final int length = longs.length;
             final Object[] objects = new Object[length];
             for (int i = 0; i < length; i++) {
-                objects[i] = ArrayObject.toObjectFromLong(longs[i], isNilTagProfile, node);
+                objects[i] = longs[i];
             }
             return objects;
         }
 
-        @Specialization(guards = "obj.isDoubleType()")
-        protected static final Object[] doArrayOfDoubles(final Node node, final ArrayObject obj,
+        @Specialization(guards = "obj.isPartiallyEmptyLongType()")
+        protected static final Object[] doPartiallyEmptyLongs(final Node node, final ArrayObject obj,
+                        @Shared("contiguousProfile") @Cached final InlinedConditionProfile contiguousProfile,
                         @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
+            return obj.getPartiallyEmptyLongStorage().toObjectArray(contiguousProfile, isNilTagProfile, node);
+        }
+
+        @Specialization(guards = "obj.isDoubleType()")
+        protected static final Object[] doPackedDoubles(final ArrayObject obj) {
             final double[] doubles = obj.getDoubleStorage();
             final int length = doubles.length;
             final Object[] objects = new Object[length];
             for (int i = 0; i < length; i++) {
-                objects[i] = ArrayObject.toObjectFromDouble(doubles[i], isNilTagProfile, node);
+                objects[i] = doubles[i];
             }
             return objects;
         }
 
-        @Specialization(guards = "obj.isCharType()")
-        protected static final Object[] doArrayOfChars(final Node node, final ArrayObject obj,
+        @Specialization(guards = "obj.isPartiallyEmptyDoubleType()")
+        protected static final Object[] doPartiallyEmptyDoubles(final Node node, final ArrayObject obj,
+                        @Shared("contiguousProfile") @Cached final InlinedConditionProfile contiguousProfile,
                         @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
-            final char[] chars = obj.getCharStorage();
-            final int length = chars.length;
-            final Object[] objects = new Object[length];
-            for (int i = 0; i < length; i++) {
-                final char value = chars[i];
-                objects[i] = ArrayObject.toObjectFromChar(value, isNilTagProfile, node);
-            }
-            return objects;
+            return obj.getPartiallyEmptyDoubleStorage().toObjectArray(contiguousProfile, isNilTagProfile, node);
         }
     }
 
@@ -292,33 +304,35 @@ public final class ArrayObjectNodes {
         }
 
         @Specialization(guards = "obj.isLongType()")
-        protected final void doArrayOfLongs(final Object[] target, final ArrayObject obj,
-                        @Bind final Node node,
-                        @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
+        protected final void doPackedLongs(final Object[] target, final ArrayObject obj) {
             final long[] longs = obj.getLongStorage();
             for (int i = 0; i < longs.length; i++) {
-                target[offset + i] = ArrayObject.toObjectFromLong(longs[i], isNilTagProfile, node);
+                target[offset + i] = longs[i];
             }
+        }
+
+        @Specialization(guards = "obj.isPartiallyEmptyLongType()")
+        protected final void doPartiallyEmptyLongs(final Object[] target, final ArrayObject obj,
+                        @Bind final Node node,
+                        @Shared("contiguousProfile") @Cached final InlinedConditionProfile contiguousProfile,
+                        @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
+            obj.getPartiallyEmptyLongStorage().copyIntoObjectArray(target, offset, contiguousProfile, isNilTagProfile, node);
         }
 
         @Specialization(guards = "obj.isDoubleType()")
-        protected final void doArrayOfDoubles(final Object[] target, final ArrayObject obj,
-                        @Bind final Node node,
-                        @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
+        protected final void doPackedDoubles(final Object[] target, final ArrayObject obj) {
             final double[] doubles = obj.getDoubleStorage();
             for (int i = 0; i < doubles.length; i++) {
-                target[offset + i] = ArrayObject.toObjectFromDouble(doubles[i], isNilTagProfile, node);
+                target[offset + i] = doubles[i];
             }
         }
 
-        @Specialization(guards = "obj.isCharType()")
-        protected final void doArrayOfChars(final Object[] target, final ArrayObject obj,
+        @Specialization(guards = "obj.isPartiallyEmptyDoubleType()")
+        protected final void doPartiallyEmptyDoubles(final Object[] target, final ArrayObject obj,
                         @Bind final Node node,
+                        @Shared("contiguousProfile") @Cached final InlinedConditionProfile contiguousProfile,
                         @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
-            final char[] chars = obj.getCharStorage();
-            for (int i = 0; i < chars.length; i++) {
-                target[offset + i] = ArrayObject.toObjectFromChar(chars[i], isNilTagProfile, node);
-            }
+            obj.getPartiallyEmptyDoubleStorage().copyIntoObjectArray(target, offset, contiguousProfile, isNilTagProfile, node);
         }
     }
 
@@ -332,76 +346,53 @@ public final class ArrayObjectNodes {
             return ArrayObjectWriteNodeGen.create();
         }
 
+        public static ArrayObjectWriteNode getUncached() {
+            return ArrayObjectWriteNodeGen.getUncached();
+        }
+
+        public static final void executeUncached(final ArrayObject obj, final long index, final Object value) {
+            getUncached().execute(null, obj, index, value);
+        }
+
         public abstract void execute(Node node, ArrayObject obj, long index, Object value);
+
+        /* --- Object[] --- */
 
         @Specialization(guards = "obj.isObjectType()")
         protected static final void doArrayOfObjects(final ArrayObject obj, final long index, final Object value) {
             obj.setObject(index, value);
         }
 
-        @Specialization(guards = {"obj.isLongType()", "!isLongNilTag(value)"})
-        protected static final void doArrayOfLongs(final ArrayObject obj, final long index, final long value) {
-            obj.setLong(index, value);
-        }
+        /* --- Empty --- */
 
-        @Specialization(guards = {"obj.isDoubleType()", "!isDoubleNilTag(value)"})
-        protected static final void doArrayOfDoubles(final ArrayObject obj, final long index, final double value) {
-            obj.setDouble(index, value);
-        }
-
-        @Specialization(guards = {"obj.isEmptyType()"})
+        @Specialization(guards = "obj.isEmptyType()")
         protected static final void doEmptyArray(final ArrayObject obj, final long index, @SuppressWarnings("unused") final NilObject value) {
-            assert index < obj.getEmptyLength();
-            // Nothing to do.
+            assert 0 <= index && index < obj.getEmptyLength();
         }
 
-        @Specialization(guards = {"obj.isEmptyType()"})
-        protected static final void doEmptyArrayToLong(final Node node, final ArrayObject obj, final long index, final long value,
-                        @Shared("nilTagProfile") @Cached final InlinedBranchProfile nilTagProfile) {
-            if (ArrayObject.isLongNilTag(value)) {
-                nilTagProfile.enter(node);
-                doEmptyArrayToObject(obj, index, value);
-            } else {
-                obj.transitionFromEmptyToLongs();
-                doArrayOfLongs(obj, index, value);
-            }
-        }
-
-        @Specialization(guards = {"obj.isEmptyType()"})
-        protected static final void doEmptyArrayToChar(final Node node, final ArrayObject obj, final long index, final char value,
-                        @Shared("nilTagProfile") @Cached final InlinedBranchProfile nilTagProfile) {
-            if (ArrayObject.isCharNilTag(value)) {
-                nilTagProfile.enter(node);
-                doEmptyArrayToObject(obj, index, value);
-            } else {
-                obj.transitionFromEmptyToChars();
-                doArrayOfChars(obj, index, value);
-            }
-        }
-
-        @Specialization(guards = {"obj.isEmptyType()"})
+        @Specialization(guards = "obj.isEmptyType()")
         protected static final void doEmptyArrayToBoolean(final ArrayObject obj, final long index, final boolean value) {
             obj.transitionFromEmptyToBooleans();
             doArrayOfBooleans(obj, index, value);
         }
 
-        @Specialization(guards = {"obj.isEmptyType()"})
-        protected static final void doEmptyArrayToDouble(final Node node, final ArrayObject obj, final long index, final double value,
-                        @Shared("isNilTagBranchProfile") @Cached final InlinedBranchProfile isNilTagBranchProfile) {
-            if (ArrayObject.isDoubleNilTag(value)) {
-                isNilTagBranchProfile.enter(node);
-                doEmptyArrayToObject(obj, index, value);
-            } else {
-                obj.transitionFromEmptyToDoubles();
-                doArrayOfDoubles(obj, index, value);
-            }
+        @Specialization(guards = {"obj.isEmptyType()", "!isLongNilTag(value)"})
+        protected static final void doEmptyArrayToLong(final ArrayObject obj, final long index, final long value) {
+            obj.transitionFromEmptyToLongs(index, value);
         }
 
-        @Specialization(guards = {"obj.isEmptyType()"}, replaces = {"doEmptyArrayToBoolean", "doEmptyArrayToChar", "doEmptyArrayToLong", "doEmptyArrayToDouble"})
+        @Specialization(guards = {"obj.isEmptyType()", "!isDoubleNilTag(value)"})
+        protected static final void doEmptyArrayToDouble(final ArrayObject obj, final long index, final double value) {
+            obj.transitionFromEmptyToDoubles(index, value);
+        }
+
+        @Specialization(guards = {"obj.isEmptyType()", "isEmptyToObjectsValue(value)"})
         protected static final void doEmptyArrayToObject(final ArrayObject obj, final long index, final Object value) {
             obj.transitionFromEmptyToObjects();
             doArrayOfObjects(obj, index, value);
         }
+
+        /* --- Boolean (byte[]) --- */
 
         @Specialization(guards = "obj.isBooleanType()")
         protected static final void doArrayOfBooleans(final ArrayObject obj, final long index, final boolean value) {
@@ -413,75 +404,96 @@ public final class ArrayObjectNodes {
             obj.setByte(index, ArrayObject.BOOLEAN_NIL_TAG);
         }
 
-        @Specialization(guards = {"obj.isBooleanType()"}, replaces = {"doArrayOfBooleans", "doArrayOfBooleansNil"})
+        @Specialization(guards = {"obj.isBooleanType()", "!isBooleanOrNil(value)"})
         protected static final void doArrayOfBooleansGeneric(final Node node, final ArrayObject obj, final long index, final Object value,
-                        @Shared("isNilTagBranchProfile") @Cached final InlinedBranchProfile isNilTagBranchProfile) {
+                        @Exclusive @Cached final InlinedBranchProfile isNilTagBranchProfile) {
             obj.transitionFromBooleansToObjects(isNilTagBranchProfile, node);
             doArrayOfObjects(obj, index, value);
         }
 
-        @Specialization(guards = {"obj.isCharType()", "!isCharNilTag(value)"})
-        protected static final void doArrayOfChars(final ArrayObject obj, final long index, final char value) {
-            obj.setChar(index, value);
-        }
+        /* --- PackedLong (long[]) --- */
 
-        @Specialization(guards = {"obj.isCharType()", "isCharNilTag(value)"})
-        protected static final void doArrayOfCharsNilTagClash(final Node node, final ArrayObject obj, final long index, final char value,
-                        @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
-            /* `value` happens to be char nil tag, need to despecialize to be able to store it. */
-            obj.transitionFromCharsToObjects(isNilTagProfile, node);
-            doArrayOfObjects(obj, index, value);
-        }
-
-        @Specialization(guards = "obj.isCharType()")
-        protected static final void doArrayOfCharsNil(final ArrayObject obj, final long index, @SuppressWarnings("unused") final NilObject value) {
-            obj.setChar(index, ArrayObject.CHAR_NIL_TAG);
-        }
-
-        @Specialization(guards = {"obj.isCharType()"}, replaces = {"doArrayOfChars", "doArrayOfCharsNilTagClash", "doArrayOfCharsNil"})
-        protected static final void doArrayOfCharsGeneric(final Node node, final ArrayObject obj, final long index, final Object value,
-                        @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
-            obj.transitionFromCharsToObjects(isNilTagProfile, node);
-            doArrayOfObjects(obj, index, value);
-        }
-
-        @Specialization(guards = {"obj.isLongType()", "isLongNilTag(value)"})
-        protected static final void doArrayOfLongsNilTagClash(final Node node, final ArrayObject obj, final long index, final long value,
-                        @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
-            /* `value` happens to be long nil tag, need to despecialize to be able to store it. */
-            obj.transitionFromLongsToObjects(isNilTagProfile, node);
-            doArrayOfObjects(obj, index, value);
+        /* Reject LONG_NIL_TAG even when packed so demotion to PartiallyEmptyLong stays collision-free. */
+        @Specialization(guards = {"obj.isLongType()", "!isLongNilTag(value)"})
+        protected static final void doPackedLongs(final ArrayObject obj, final long index, final long value) {
+            obj.setLong(index, value);
         }
 
         @Specialization(guards = "obj.isLongType()")
-        protected static final void doArrayOfLongsNil(final ArrayObject obj, final long index, @SuppressWarnings("unused") final NilObject value) {
-            obj.setLong(index, ArrayObject.LONG_NIL_TAG);
+        protected static final void doPackedLongsNil(final ArrayObject obj, final long index, @SuppressWarnings("unused") final NilObject value) {
+            obj.transitionFromPackedLongsToPartiallyEmpty(index);
         }
 
-        @Specialization(guards = {"obj.isLongType()"}, replaces = {"doArrayOfLongs", "doArrayOfLongsNilTagClash", "doArrayOfLongsNil"})
-        protected static final void doArrayOfLongsGeneric(final Node node, final ArrayObject obj, final long index, final Object value,
-                        @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
-            obj.transitionFromLongsToObjects(isNilTagProfile, node);
+        @Specialization(guards = {"obj.isLongType()", "!isValidLongOrNil(value)"})
+        protected static final void doPackedLongsGeneric(final ArrayObject obj, final long index, final Object value) {
+            obj.transitionFromPackedLongsToObjects();
             doArrayOfObjects(obj, index, value);
         }
 
-        @Specialization(guards = {"obj.isDoubleType()", "isDoubleNilTag(value)"})
-        protected static final void doArrayOfDoublesNilTagClash(final Node node, final ArrayObject obj, final long index, final double value,
+        /* --- PartiallyEmptyLong --- */
+
+        @Specialization(guards = {"obj.isPartiallyEmptyLongType()", "!isLongNilTag(value)"})
+        protected static final void doPartiallyEmptyLongs(final Node node, final ArrayObject obj, final long index, final long value,
+                        @Shared("peLongContiguous") @Cached final InlinedConditionProfile contiguousProfile,
+                        @Shared("peLongToSparse") @Cached final InlinedBranchProfile toSparseProfile) {
+            obj.getPartiallyEmptyLongStorage().write(obj, index, value, contiguousProfile, toSparseProfile, node);
+        }
+
+        @Specialization(guards = "obj.isPartiallyEmptyLongType()")
+        protected static final void doPartiallyEmptyLongsNil(final Node node, final ArrayObject obj, final long index, @SuppressWarnings("unused") final NilObject value,
+                        @Shared("peLongContiguous") @Cached final InlinedConditionProfile contiguousProfile,
+                        @Shared("peLongToSparse") @Cached final InlinedBranchProfile toSparseProfile) {
+            obj.getPartiallyEmptyLongStorage().writeNil(index, contiguousProfile, toSparseProfile, node);
+        }
+
+        @Specialization(guards = {"obj.isPartiallyEmptyLongType()", "!isValidLongOrNil(value)"})
+        protected static final void doPartiallyEmptyLongsGeneric(final Node node, final ArrayObject obj, final long index, final Object value,
+                        @Shared("peLongContiguous") @Cached final InlinedConditionProfile contiguousProfile,
                         @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
-            // `value` happens to be double nil tag, need to despecialize to be able to store it.
-            obj.transitionFromDoublesToObjects(isNilTagProfile, node);
+            obj.transitionFromPartiallyEmptyLongsToObjects(contiguousProfile, isNilTagProfile, node);
             doArrayOfObjects(obj, index, value);
+        }
+
+        /* --- PackedDouble (double[]) --- */
+
+        /* Reject DOUBLE_NIL_TAG even when packed so demotion to PartiallyEmptyDouble stays collision-free. */
+        @Specialization(guards = {"obj.isDoubleType()", "!isDoubleNilTag(value)"})
+        protected static final void doPackedDoubles(final ArrayObject obj, final long index, final double value) {
+            obj.setDouble(index, value);
         }
 
         @Specialization(guards = "obj.isDoubleType()")
-        protected static final void doArrayOfDoublesNil(final ArrayObject obj, final long index, @SuppressWarnings("unused") final NilObject value) {
-            obj.setDouble(index, ArrayObject.DOUBLE_NIL_TAG);
+        protected static final void doPackedDoublesNil(final ArrayObject obj, final long index, @SuppressWarnings("unused") final NilObject value) {
+            obj.transitionFromPackedDoublesToPartiallyEmpty(index);
         }
 
-        @Specialization(guards = {"obj.isDoubleType()"}, replaces = {"doArrayOfDoubles", "doArrayOfDoublesNilTagClash", "doArrayOfDoublesNil"})
-        protected static final void doArrayOfDoublesGeneric(final Node node, final ArrayObject obj, final long index, final Object value,
+        @Specialization(guards = {"obj.isDoubleType()", "!isValidDoubleOrNil(value)"})
+        protected static final void doPackedDoublesGeneric(final ArrayObject obj, final long index, final Object value) {
+            obj.transitionFromPackedDoublesToObjects();
+            doArrayOfObjects(obj, index, value);
+        }
+
+        /* --- PartiallyEmptyDouble --- */
+
+        @Specialization(guards = {"obj.isPartiallyEmptyDoubleType()", "!isDoubleNilTag(value)"})
+        protected static final void doPartiallyEmptyDoubles(final Node node, final ArrayObject obj, final long index, final double value,
+                        @Shared("peDoubleContiguous") @Cached final InlinedConditionProfile contiguousProfile,
+                        @Shared("peDoubleToSparse") @Cached final InlinedBranchProfile toSparseProfile) {
+            obj.getPartiallyEmptyDoubleStorage().write(obj, index, value, contiguousProfile, toSparseProfile, node);
+        }
+
+        @Specialization(guards = "obj.isPartiallyEmptyDoubleType()")
+        protected static final void doPartiallyEmptyDoublesNil(final Node node, final ArrayObject obj, final long index, @SuppressWarnings("unused") final NilObject value,
+                        @Shared("peDoubleContiguous") @Cached final InlinedConditionProfile contiguousProfile,
+                        @Shared("peDoubleToSparse") @Cached final InlinedBranchProfile toSparseProfile) {
+            obj.getPartiallyEmptyDoubleStorage().writeNil(index, contiguousProfile, toSparseProfile, node);
+        }
+
+        @Specialization(guards = {"obj.isPartiallyEmptyDoubleType()", "!isValidDoubleOrNil(value)"})
+        protected static final void doPartiallyEmptyDoublesGeneric(final Node node, final ArrayObject obj, final long index, final Object value,
+                        @Shared("peDoubleContiguous") @Cached final InlinedConditionProfile contiguousProfile,
                         @Shared("isNilTagProfile") @Cached final InlinedConditionProfile isNilTagProfile) {
-            obj.transitionFromDoublesToObjects(isNilTagProfile, node);
+            obj.transitionFromPartiallyEmptyDoublesToObjects(contiguousProfile, isNilTagProfile, node);
             doArrayOfObjects(obj, index, value);
         }
     }

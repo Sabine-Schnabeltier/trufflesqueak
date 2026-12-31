@@ -449,30 +449,6 @@ public final class IOPrimitives extends AbstractPrimitiveFactoryHolder {
                 }
             }
 
-            @Specialization(guards = {"rcvr.isEmptyType()", "repl.isCharType()"})
-            protected static final void doEmptyArrayAndChars(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
-                            @Exclusive @Cached final InlinedConditionProfile isFullCopyProfile,
-                            @Exclusive @Cached final InlinedBranchProfile errorProfile) {
-                final int length = rcvr.getEmptyLength();
-                final char[] source = repl.getCharStorage();
-                if (!inBounds(length, start, stop, source.length, replStart)) {
-                    errorProfile.enter(node);
-                    throw PrimitiveFailed.BAD_INDEX;
-                }
-                final int count = (int) (1 + stop - start);
-                if (isFullCopyProfile.profile(node, count == length)) {
-                    if (length > 0) {
-                        rcvr.setStorage(Arrays.copyOfRange(source, (int) replStart - 1, (int) replStart - 1 + length));
-                    }
-                } else if (count > 0) {
-                    final char[] storage = new char[length];
-                    Arrays.fill(storage, 0, (int) start - 1, ArrayObject.CHAR_NIL_TAG);
-                    Arrays.fill(storage, (int) stop, length, ArrayObject.CHAR_NIL_TAG);
-                    System.arraycopy(source, (int) replStart - 1, storage, (int) start - 1, count);
-                    rcvr.setStorage(storage);
-                }
-            }
-
             @Specialization(guards = {"rcvr.isEmptyType()", "repl.isLongType()"})
             protected static final void doEmptyArrayAndLongs(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
                             @Exclusive @Cached final InlinedConditionProfile isFullCopyProfile,
@@ -490,11 +466,21 @@ public final class IOPrimitives extends AbstractPrimitiveFactoryHolder {
                     }
                 } else if (count > 0) {
                     final long[] storage = new long[length];
-                    Arrays.fill(storage, 0, (int) start - 1, ArrayObject.LONG_NIL_TAG);
-                    Arrays.fill(storage, (int) stop, length, ArrayObject.LONG_NIL_TAG);
                     System.arraycopy(source, (int) replStart - 1, storage, (int) start - 1, count);
-                    rcvr.setStorage(storage);
+                    rcvr.setStorage(ArrayObject.PartiallyEmptyLong.fromContiguousSlice(storage, (int) start - 1, count));
                 }
+            }
+
+            @Specialization(guards = {"rcvr.isEmptyType()", "repl.isPartiallyEmptyLongType()"})
+            protected static final void doEmptyArrayAndPartiallyEmptyLongs(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
+                            @Exclusive @Cached final InlinedBranchProfile errorProfile) {
+                final int length = rcvr.getEmptyLength();
+                final ArrayObject.PartiallyEmptyLong source = repl.getPartiallyEmptyLongStorage();
+                if (!inBounds(length, start, stop, source.getLength(), replStart)) {
+                    errorProfile.enter(node);
+                    throw PrimitiveFailed.BAD_INDEX;
+                }
+                source.copyIntoEmpty(rcvr, length, (int) start - 1, (int) (1 + stop - start), (int) replStart - 1);
             }
 
             @Specialization(guards = {"rcvr.isEmptyType()", "repl.isDoubleType()"})
@@ -514,11 +500,21 @@ public final class IOPrimitives extends AbstractPrimitiveFactoryHolder {
                     }
                 } else if (count > 0) {
                     final double[] storage = new double[length];
-                    Arrays.fill(storage, 0, (int) start - 1, ArrayObject.DOUBLE_NIL_TAG);
-                    Arrays.fill(storage, (int) stop, length, ArrayObject.DOUBLE_NIL_TAG);
                     System.arraycopy(source, (int) replStart - 1, storage, (int) start - 1, count);
-                    rcvr.setStorage(storage);
+                    rcvr.setStorage(ArrayObject.PartiallyEmptyDouble.fromContiguousSlice(storage, (int) start - 1, count));
                 }
+            }
+
+            @Specialization(guards = {"rcvr.isEmptyType()", "repl.isPartiallyEmptyDoubleType()"})
+            protected static final void doEmptyArrayAndPartiallyEmptyDoubles(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
+                            @Exclusive @Cached final InlinedBranchProfile errorProfile) {
+                final int length = rcvr.getEmptyLength();
+                final ArrayObject.PartiallyEmptyDouble source = repl.getPartiallyEmptyDoubleStorage();
+                if (!inBounds(length, start, stop, source.getLength(), replStart)) {
+                    errorProfile.enter(node);
+                    throw PrimitiveFailed.BAD_INDEX;
+                }
+                source.copyIntoEmpty(rcvr, length, (int) start - 1, (int) (1 + stop - start), (int) replStart - 1);
             }
 
             @Specialization(guards = {"rcvr.isEmptyType()", "repl.isObjectType()"})
@@ -556,17 +552,6 @@ public final class IOPrimitives extends AbstractPrimitiveFactoryHolder {
                 }
             }
 
-            @Specialization(guards = {"rcvr.isCharType()", "repl.isCharType()"})
-            protected static final void doArraysOfChars(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
-                            @Exclusive @Cached final InlinedBranchProfile errorProfile) {
-                if (inBounds(rcvr.getCharLength(), start, stop, repl.getCharLength(), replStart)) {
-                    UnsafeUtils.copyChars(repl.getCharStorage(), replStart - 1, rcvr.getCharStorage(), start - 1, 1 + stop - start);
-                } else {
-                    errorProfile.enter(node);
-                    throw PrimitiveFailed.BAD_INDEX;
-                }
-            }
-
             @Specialization(guards = {"rcvr.isLongType()", "repl.isLongType()"})
             protected static final void doArraysOfLongs(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
                             @Exclusive @Cached final InlinedBranchProfile errorProfile) {
@@ -578,11 +563,89 @@ public final class IOPrimitives extends AbstractPrimitiveFactoryHolder {
                 }
             }
 
+            @Specialization(guards = {"rcvr.isPartiallyEmptyLongType()", "repl.isPartiallyEmptyLongType()"})
+            protected static final void doArraysOfPartiallyEmptyLongs(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
+                            @Exclusive @Cached final InlinedBranchProfile errorProfile) {
+                final ArrayObject.PartiallyEmptyLong dest = rcvr.getPartiallyEmptyLongStorage();
+                final ArrayObject.PartiallyEmptyLong src = repl.getPartiallyEmptyLongStorage();
+                if (inBounds(dest.getLength(), start, stop, src.getLength(), replStart)) {
+                    dest.replaceFrom(rcvr, (int) start - 1, (int) (1 + stop - start), src, (int) replStart - 1);
+                } else {
+                    errorProfile.enter(node);
+                    throw PrimitiveFailed.BAD_INDEX;
+                }
+            }
+
+            @Specialization(guards = {"rcvr.isPartiallyEmptyLongType()", "repl.isLongType()"})
+            protected static final void doPartiallyEmptyAndPackedLongs(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
+                            @Exclusive @Cached final InlinedBranchProfile errorProfile) {
+                final ArrayObject.PartiallyEmptyLong dest = rcvr.getPartiallyEmptyLongStorage();
+                final long[] src = repl.getLongStorage();
+                if (inBounds(dest.getLength(), start, stop, src.length, replStart)) {
+                    dest.replaceFromPacked(rcvr, (int) start - 1, (int) (1 + stop - start), src, (int) replStart - 1);
+                } else {
+                    errorProfile.enter(node);
+                    throw PrimitiveFailed.BAD_INDEX;
+                }
+            }
+
+            @Specialization(guards = {"rcvr.isLongType()", "repl.isPartiallyEmptyLongType()"})
+            protected static final void doPackedAndPartiallyEmptyLongs(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
+                            @Exclusive @Cached final InlinedBranchProfile errorProfile) {
+                final long[] dest = rcvr.getLongStorage();
+                final ArrayObject.PartiallyEmptyLong src = repl.getPartiallyEmptyLongStorage();
+                if (inBounds(dest.length, start, stop, src.getLength(), replStart)) {
+                    src.copyIntoPacked(rcvr, dest, (int) start - 1, (int) (1 + stop - start), (int) replStart - 1);
+                } else {
+                    errorProfile.enter(node);
+                    throw PrimitiveFailed.BAD_INDEX;
+                }
+            }
+
             @Specialization(guards = {"rcvr.isDoubleType()", "repl.isDoubleType()"})
             protected static final void doArraysOfDoubles(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
                             @Exclusive @Cached final InlinedBranchProfile errorProfile) {
                 if (inBounds(rcvr.getDoubleLength(), start, stop, repl.getDoubleLength(), replStart)) {
                     UnsafeUtils.copyDoubles(repl.getDoubleStorage(), replStart - 1, rcvr.getDoubleStorage(), start - 1, 1 + stop - start);
+                } else {
+                    errorProfile.enter(node);
+                    throw PrimitiveFailed.BAD_INDEX;
+                }
+            }
+
+            @Specialization(guards = {"rcvr.isPartiallyEmptyDoubleType()", "repl.isPartiallyEmptyDoubleType()"})
+            protected static final void doArraysOfPartiallyEmptyDoubles(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
+                            @Exclusive @Cached final InlinedBranchProfile errorProfile) {
+                final ArrayObject.PartiallyEmptyDouble dest = rcvr.getPartiallyEmptyDoubleStorage();
+                final ArrayObject.PartiallyEmptyDouble src = repl.getPartiallyEmptyDoubleStorage();
+                if (inBounds(dest.getLength(), start, stop, src.getLength(), replStart)) {
+                    dest.replaceFrom(rcvr, (int) start - 1, (int) (1 + stop - start), src, (int) replStart - 1);
+                } else {
+                    errorProfile.enter(node);
+                    throw PrimitiveFailed.BAD_INDEX;
+                }
+            }
+
+            @Specialization(guards = {"rcvr.isPartiallyEmptyDoubleType()", "repl.isDoubleType()"})
+            protected static final void doPartiallyEmptyAndPackedDoubles(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
+                            @Exclusive @Cached final InlinedBranchProfile errorProfile) {
+                final ArrayObject.PartiallyEmptyDouble dest = rcvr.getPartiallyEmptyDoubleStorage();
+                final double[] src = repl.getDoubleStorage();
+                if (inBounds(dest.getLength(), start, stop, src.length, replStart)) {
+                    dest.replaceFromPacked(rcvr, (int) start - 1, (int) (1 + stop - start), src, (int) replStart - 1);
+                } else {
+                    errorProfile.enter(node);
+                    throw PrimitiveFailed.BAD_INDEX;
+                }
+            }
+
+            @Specialization(guards = {"rcvr.isDoubleType()", "repl.isPartiallyEmptyDoubleType()"})
+            protected static final void doPackedAndPartiallyEmptyDoubles(final Node node, final ArrayObject rcvr, final long start, final long stop, final ArrayObject repl, final long replStart,
+                            @Exclusive @Cached final InlinedBranchProfile errorProfile) {
+                final double[] dest = rcvr.getDoubleStorage();
+                final ArrayObject.PartiallyEmptyDouble src = repl.getPartiallyEmptyDoubleStorage();
+                if (inBounds(dest.length, start, stop, src.getLength(), replStart)) {
+                    src.copyIntoPacked(rcvr, dest, (int) start - 1, (int) (1 + stop - start), (int) replStart - 1);
                 } else {
                     errorProfile.enter(node);
                     throw PrimitiveFailed.BAD_INDEX;

@@ -10,6 +10,7 @@ import java.util.List;
 
 import com.oracle.truffle.api.dsl.Bind;
 import com.oracle.truffle.api.dsl.Cached;
+import com.oracle.truffle.api.dsl.Cached.Exclusive;
 import com.oracle.truffle.api.dsl.Cached.Shared;
 import com.oracle.truffle.api.dsl.GenerateNodeFactory;
 import com.oracle.truffle.api.dsl.NodeFactory;
@@ -21,11 +22,15 @@ import com.oracle.truffle.api.profiles.InlinedConditionProfile;
 import de.hpi.swa.trufflesqueak.exceptions.PrimitiveFailed;
 import de.hpi.swa.trufflesqueak.exceptions.RespecializeException;
 import de.hpi.swa.trufflesqueak.model.AbstractSqueakObject;
+import de.hpi.swa.trufflesqueak.model.ArrayObject;
 import de.hpi.swa.trufflesqueak.model.CharacterObject;
 import de.hpi.swa.trufflesqueak.model.ContextObject;
 import de.hpi.swa.trufflesqueak.model.FloatObject;
 import de.hpi.swa.trufflesqueak.model.NativeObject;
 import de.hpi.swa.trufflesqueak.nodes.SqueakGuards;
+import de.hpi.swa.trufflesqueak.nodes.accessing.ArrayObjectNodes.ArrayObjectReadNode;
+import de.hpi.swa.trufflesqueak.nodes.accessing.ArrayObjectNodes.ArrayObjectSizeNode;
+import de.hpi.swa.trufflesqueak.nodes.accessing.ArrayObjectNodes.ArrayObjectWriteNode;
 import de.hpi.swa.trufflesqueak.nodes.accessing.FloatObjectNodes.FloatObjectNormalizeNode;
 import de.hpi.swa.trufflesqueak.nodes.accessing.SqueakObjectAt0Node;
 import de.hpi.swa.trufflesqueak.nodes.accessing.SqueakObjectAtPut0Node;
@@ -48,10 +53,27 @@ public final class ArrayStreamPrimitives extends AbstractPrimitiveFactoryHolder 
         return ArrayStreamPrimitivesFactory.getFactories();
     }
 
-    protected abstract static class AbstractBasicAtOrAtPutNode extends AbstractPrimitiveNode {
+    protected abstract static class AbstractIndexablePrimitiveNode extends AbstractPrimitiveNode {
+        protected static final boolean notArrayObject(final AbstractSqueakObject obj) {
+            return !(obj instanceof ArrayObject);
+        }
+    }
+
+    protected abstract static class AbstractBasicAtOrAtPutNode extends AbstractIndexablePrimitiveNode {
 
         protected static final boolean inBoundsOfSqueakObject(final AbstractSqueakObject target, final int instSize, final long index, final SqueakObjectSizeNode sizeNode, final Node node) {
             return SqueakGuards.inBounds1(index, sizeNode.execute(node, target) - instSize);
+        }
+
+        protected static final Object basicAtArray(final ArrayObject receiver, final long index, final ArrayObjectSizeNode sizeNode,
+                        final ArrayObjectReadNode readNode, final InlinedBranchProfile outOfBoundsProfile, final Node node) {
+            final long index0 = index - 1;
+            if (Long.compareUnsigned(index0, sizeNode.execute(node, receiver)) < 0) {
+                return readNode.execute(node, receiver, index0);
+            } else {
+                outOfBoundsProfile.enter(node);
+                throw PrimitiveFailed.BAD_INDEX;
+            }
         }
 
         protected static final Object basicAt(final AbstractSqueakObject receiver, final long index, final SqueakObjectSizeNode sizeNode, final SqueakObjectInstSizeNode instSizeNode,
@@ -61,6 +83,18 @@ public final class ArrayStreamPrimitives extends AbstractPrimitiveFactoryHolder 
                 return at0Node.execute(node, receiver, index - 1 + instSize);
             } else {
                 outOfBounceProfile.enter(node);
+                throw PrimitiveFailed.BAD_INDEX;
+            }
+        }
+
+        protected static final Object basicAtPutArray(final ArrayObject receiver, final long index, final Object value, final ArrayObjectSizeNode sizeNode,
+                        final ArrayObjectWriteNode writeNode, final InlinedBranchProfile outOfBoundsProfile, final Node node) {
+            final long index0 = index - 1;
+            if (Long.compareUnsigned(index0, sizeNode.execute(node, receiver)) < 0) {
+                writeNode.execute(node, receiver, index0, value);
+                return value;
+            } else {
+                outOfBoundsProfile.enter(node);
                 throw PrimitiveFailed.BAD_INDEX;
             }
         }
@@ -82,12 +116,21 @@ public final class ArrayStreamPrimitives extends AbstractPrimitiveFactoryHolder 
     @SqueakPrimitive(indices = 60)
     protected abstract static class PrimBasicAt2Node extends AbstractBasicAtOrAtPutNode implements Primitive1WithFallback {
         @Specialization
+        protected static final Object doArrayObject(final ArrayObject receiver, final long index,
+                        @Bind final Node node,
+                        @Cached(inline = true) final ArrayObjectSizeNode sizeNode,
+                        @Cached final ArrayObjectReadNode readNode,
+                        @Exclusive @Cached final InlinedBranchProfile outOfBoundsProfile) {
+            return basicAtArray(receiver, index, sizeNode, readNode, outOfBoundsProfile, node);
+        }
+
+        @Specialization(guards = "notArrayObject(receiver)")
         protected static final Object doSqueakObject(final AbstractSqueakObject receiver, final long index,
                         @Bind final Node node,
                         @Cached final SqueakObjectSizeNode sizeNode,
                         @Cached final SqueakObjectInstSizeNode instSizeNode,
                         @Cached final SqueakObjectAt0Node at0Node,
-                        @Cached final InlinedBranchProfile outOfBounceProfile) {
+                        @Exclusive @Cached final InlinedBranchProfile outOfBounceProfile) {
             return basicAt(receiver, index, sizeNode, instSizeNode, at0Node, outOfBounceProfile, node);
         }
     }
@@ -96,12 +139,21 @@ public final class ArrayStreamPrimitives extends AbstractPrimitiveFactoryHolder 
     @SqueakPrimitive(indices = 60)
     protected abstract static class PrimBasicAt3Node extends AbstractBasicAtOrAtPutNode implements Primitive2WithFallback {
         @Specialization
+        protected static final Object doArrayObject(@SuppressWarnings("unused") final Object receiver, final ArrayObject target, final long index,
+                        @Bind final Node node,
+                        @Cached(inline = true) final ArrayObjectSizeNode sizeNode,
+                        @Cached final ArrayObjectReadNode readNode,
+                        @Exclusive @Cached final InlinedBranchProfile outOfBoundsProfile) {
+            return basicAtArray(target, index, sizeNode, readNode, outOfBoundsProfile, node);
+        }
+
+        @Specialization(guards = "notArrayObject(target)")
         protected static final Object doSqueakObject(@SuppressWarnings("unused") final Object receiver, final AbstractSqueakObject target, final long index,
                         @Bind final Node node,
                         @Cached final SqueakObjectSizeNode sizeNode,
                         @Cached final SqueakObjectInstSizeNode instSizeNode,
                         @Cached final SqueakObjectAt0Node at0Node,
-                        @Cached final InlinedBranchProfile outOfBounceProfile) {
+                        @Exclusive @Cached final InlinedBranchProfile outOfBounceProfile) {
             return basicAt(target, index, sizeNode, instSizeNode, at0Node, outOfBounceProfile, node);
         }
     }
@@ -110,12 +162,21 @@ public final class ArrayStreamPrimitives extends AbstractPrimitiveFactoryHolder 
     @SqueakPrimitive(indices = 61)
     protected abstract static class PrimBasicAtPut3Node extends AbstractBasicAtOrAtPutNode implements Primitive2WithFallback {
         @Specialization
+        protected static final Object doArrayObject(final ArrayObject receiver, final long index, final Object value,
+                        @Bind final Node node,
+                        @Cached(inline = true) final ArrayObjectSizeNode sizeNode,
+                        @Cached(inline = true) final ArrayObjectWriteNode writeNode,
+                        @Exclusive @Cached final InlinedBranchProfile outOfBoundsProfile) {
+            return basicAtPutArray(receiver, index, value, sizeNode, writeNode, outOfBoundsProfile, node);
+        }
+
+        @Specialization(guards = "notArrayObject(receiver)")
         protected static final Object doSqueakObject(final AbstractSqueakObject receiver, final long index, final Object value,
                         @Bind final Node node,
                         @Cached final SqueakObjectSizeNode sizeNode,
                         @Cached final SqueakObjectInstSizeNode instSizeNode,
                         @Cached final SqueakObjectAtPut0Node atput0Node,
-                        @Cached final InlinedBranchProfile outOfBounceProfile) {
+                        @Exclusive @Cached final InlinedBranchProfile outOfBounceProfile) {
             return basicAtPut(receiver, index, value, sizeNode, instSizeNode, atput0Node, outOfBounceProfile, node);
         }
     }
@@ -124,25 +185,41 @@ public final class ArrayStreamPrimitives extends AbstractPrimitiveFactoryHolder 
     @SqueakPrimitive(indices = 61)
     protected abstract static class PrimBasicAtPut4Node extends AbstractBasicAtOrAtPutNode implements Primitive3WithFallback {
         @Specialization
+        protected static final Object doArrayObject(@SuppressWarnings("unused") final Object receiver, final ArrayObject target, final long index, final Object value,
+                        @Bind final Node node,
+                        @Cached(inline = true) final ArrayObjectSizeNode sizeNode,
+                        @Cached(inline = true) final ArrayObjectWriteNode writeNode,
+                        @Exclusive @Cached final InlinedBranchProfile outOfBoundsProfile) {
+            return basicAtPutArray(target, index, value, sizeNode, writeNode, outOfBoundsProfile, node);
+        }
+
+        @Specialization(guards = "notArrayObject(target)")
         protected static final Object doSqueakObject(@SuppressWarnings("unused") final Object receiver, final AbstractSqueakObject target, final long index, final Object value,
                         @Bind final Node node,
                         @Cached final SqueakObjectSizeNode sizeNode,
                         @Cached final SqueakObjectInstSizeNode instSizeNode,
                         @Cached final SqueakObjectAtPut0Node atput0Node,
-                        @Cached final InlinedBranchProfile outOfBounceProfile) {
+                        @Exclusive @Cached final InlinedBranchProfile outOfBounceProfile) {
             return basicAtPut(target, index, value, sizeNode, instSizeNode, atput0Node, outOfBounceProfile, node);
         }
     }
 
     @GenerateNodeFactory
     @SqueakPrimitive(indices = 62)
-    protected abstract static class PrimSize1Node extends AbstractPrimitiveNode implements Primitive0WithFallback {
+    protected abstract static class PrimSize1Node extends AbstractIndexablePrimitiveNode implements Primitive0WithFallback {
+        @Specialization
+        protected static final long doArrayObject(final ArrayObject receiver,
+                        @Bind final Node node,
+                        @Cached(inline = true) final ArrayObjectSizeNode sizeNode) {
+            return sizeNode.execute(node, receiver);
+        }
+
         @Specialization
         protected static final long doContext(final ContextObject receiver) {
             return Math.min(receiver.size(), receiver.getStackPointerOrZero());
         }
 
-        @Specialization(guards = "isIndexable(receiver)")
+        @Specialization(guards = {"notArrayObject(receiver)", "isIndexable(receiver)"})
         protected static final long doSqueakObject(final AbstractSqueakObject receiver,
                         @Bind final Node node,
                         @Cached final SqueakObjectSizeNode sizeNode,
@@ -153,13 +230,20 @@ public final class ArrayStreamPrimitives extends AbstractPrimitiveFactoryHolder 
 
     @GenerateNodeFactory
     @SqueakPrimitive(indices = 62)
-    protected abstract static class PrimSize2Node extends AbstractPrimitiveNode implements Primitive1WithFallback {
+    protected abstract static class PrimSize2Node extends AbstractIndexablePrimitiveNode implements Primitive1WithFallback {
+        @Specialization
+        protected static final long doArrayObject(@SuppressWarnings("unused") final Object receiver, final ArrayObject target,
+                        @Bind final Node node,
+                        @Cached(inline = true) final ArrayObjectSizeNode sizeNode) {
+            return sizeNode.execute(node, target);
+        }
+
         @Specialization
         protected static final long doContext(@SuppressWarnings("unused") final Object receiver, final ContextObject target) {
             return Math.min(target.size(), target.getStackPointerOrZero());
         }
 
-        @Specialization(guards = "isIndexable(target)")
+        @Specialization(guards = {"notArrayObject(target)", "isIndexable(target)"})
         protected static final long doSqueakObject(@SuppressWarnings("unused") final Object receiver, final AbstractSqueakObject target,
                         @Bind final Node node,
                         @Cached final SqueakObjectSizeNode sizeNode,

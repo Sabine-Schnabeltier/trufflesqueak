@@ -205,51 +205,57 @@ public final class MiscellaneousPrimitives extends AbstractPrimitiveFactoryHolde
             return BooleanObject.FALSE;
         }
 
-        @Specialization(guards = "receiver.isCharType()")
-        protected static final boolean doArrayOfChars(final ArrayObject receiver, final char thang) {
-            return BooleanObject.wrap(ArrayUtils.contains(receiver.getCharStorage(), thang));
-        }
-
-        @Specialization(guards = "receiver.isCharType()")
-        protected static final boolean doArrayOfChars(final ArrayObject receiver, @SuppressWarnings("unused") final NilObject thang) {
-            return BooleanObject.wrap(ArrayUtils.contains(receiver.getCharStorage(), ArrayObject.CHAR_NIL_TAG));
-        }
-
-        @SuppressWarnings("unused")
-        @Specialization(guards = {"receiver.isCharType()", "!isCharacter(thang)", "!isNil(thang)"})
-        protected static final boolean doArrayOfChars(final ArrayObject receiver, final Object thang) {
-            return BooleanObject.FALSE;
-        }
-
         @Specialization(guards = "receiver.isLongType()")
-        protected static final boolean doArrayOfLongs(final ArrayObject receiver, final long thang) {
+        protected static final boolean doPackedLongs(final ArrayObject receiver, final long thang) {
             return BooleanObject.wrap(ArrayUtils.contains(receiver.getLongStorage(), thang));
         }
 
-        @Specialization(guards = "receiver.isLongType()")
-        protected static final boolean doArrayOfLongs(final ArrayObject receiver, @SuppressWarnings("unused") final NilObject thang) {
-            return BooleanObject.wrap(ArrayUtils.contains(receiver.getLongStorage(), ArrayObject.LONG_NIL_TAG));
+        @SuppressWarnings("unused")
+        @Specialization(guards = {"receiver.isLongType()", "!isLong(thang)"})
+        protected static final boolean doPackedLongsOther(final ArrayObject receiver, final Object thang) {
+            return BooleanObject.FALSE;
+        }
+
+        @Specialization(guards = "receiver.isPartiallyEmptyLongType()")
+        protected static final boolean doPartiallyEmptyLongs(final ArrayObject receiver, final long thang) {
+            return BooleanObject.wrap(receiver.getPartiallyEmptyLongStorage().contains(thang));
+        }
+
+        @Specialization(guards = "receiver.isPartiallyEmptyLongType()")
+        protected static final boolean doPartiallyEmptyLongsNil(final ArrayObject receiver, @SuppressWarnings("unused") final NilObject thang) {
+            return BooleanObject.wrap(receiver.getPartiallyEmptyLongStorage().containsNil());
         }
 
         @SuppressWarnings("unused")
-        @Specialization(guards = {"receiver.isLongType()", "!isLong(thang)", "!isNil(thang)"})
-        protected static final boolean doArrayOfLongss(final ArrayObject receiver, final Object thang) {
+        @Specialization(guards = {"receiver.isPartiallyEmptyLongType()", "!isLong(thang)", "!isNil(thang)"})
+        protected static final boolean doPartiallyEmptyLongsOther(final ArrayObject receiver, final Object thang) {
             return BooleanObject.FALSE;
         }
 
         @Specialization(guards = "receiver.isDoubleType()")
-        protected static final boolean doArrayOfDoubles(final ArrayObject receiver, final double thang) {
+        protected static final boolean doPackedDoubles(final ArrayObject receiver, final double thang) {
             return BooleanObject.wrap(ArrayUtils.contains(receiver.getDoubleStorage(), thang));
         }
 
-        @Specialization(guards = "receiver.isDoubleType()")
-        protected static final boolean doArrayOfDoubles(final ArrayObject receiver, @SuppressWarnings("unused") final NilObject thang) {
-            return BooleanObject.wrap(ArrayUtils.contains(receiver.getDoubleStorage(), ArrayObject.DOUBLE_NIL_TAG));
+        @SuppressWarnings("unused")
+        @Specialization(guards = {"receiver.isDoubleType()", "!isDouble(thang)"})
+        protected static final boolean doPackedDoublesOther(final ArrayObject receiver, final Object thang) {
+            return BooleanObject.FALSE;
+        }
+
+        @Specialization(guards = "receiver.isPartiallyEmptyDoubleType()")
+        protected static final boolean doPartiallyEmptyDoubles(final ArrayObject receiver, final double thang) {
+            return BooleanObject.wrap(receiver.getPartiallyEmptyDoubleStorage().contains(thang));
+        }
+
+        @Specialization(guards = "receiver.isPartiallyEmptyDoubleType()")
+        protected static final boolean doPartiallyEmptyDoublesNil(final ArrayObject receiver, @SuppressWarnings("unused") final NilObject thang) {
+            return BooleanObject.wrap(receiver.getPartiallyEmptyDoubleStorage().containsNil());
         }
 
         @SuppressWarnings("unused")
-        @Specialization(guards = {"receiver.isDoubleType()", "!isDouble(thang)", "!isNil(thang)"})
-        protected static final boolean doArrayOfDoubles(final ArrayObject receiver, final Object thang) {
+        @Specialization(guards = {"receiver.isPartiallyEmptyDoubleType()", "!isDouble(thang)", "!isNil(thang)"})
+        protected static final boolean doPartiallyEmptyDoublesOther(final ArrayObject receiver, final Object thang) {
             return BooleanObject.FALSE;
         }
 
